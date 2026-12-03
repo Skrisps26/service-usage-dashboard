@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Service usage</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='vendor/bootstrap.min.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', path='dashboard.css') }}">
+</head>
+<body>
+  <!-- The morning review leads with scope and impact, then gives the operator a service to inspect. -->
+  <main class="dashboard">
+    <header class="page-heading">
+      <h1>Service usage</h1>
+      {% if report %}
+      <p>
+        {{ report.filters.service or 'All services' }} ·
+        <time datetime="{{ report.filters.start }}">{{ report.filters.start | short_date }}</time>–<time datetime="{{ report.filters.end }}">{{ report.filters.end | short_date }}</time>,
+        {{ report.filters.end.year }}
+      </p>
+      {% endif %}
+    </header>
+
+    <form class="filter-bar" action="/" method="get" aria-label="Filter usage">
+      <div class="row gx-3 gy-2 align-items-end">
+        <div class="col-12 col-md">
+          <label for="service" class="form-label">Service</label>
+          <select id="service" name="service" class="form-select">
+            <option value="">All services</option>
+            {% for service in metadata.services %}
+            <option value="{{ service }}"{% if service == selection.service %} selected{% endif %}>{{ service }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-6 col-md-auto">
+          <label for="start" class="form-label">From</label>
+          <input id="start" name="start" type="date" class="form-control"
+                 min="{{ metadata.start }}" max="{{ metadata.end }}" value="{{ selection.start or '' }}">
+        </div>
+        <div class="col-6 col-md-auto">
+          <label for="end" class="form-label">Through</label>
+          <input id="end" name="end" type="date" class="form-control"
+                 min="{{ metadata.start }}" max="{{ metadata.end }}" value="{{ selection.end or '' }}">
+        </div>
+        <div class="col-12 col-md-auto d-flex gap-3 align-items-center">
+          <button class="btn btn-primary" type="submit">Apply</button>
+          <a href="/">Reset</a>
+        </div>
+      </div>
+    </form>
+
+    {% if error %}
+    <p class="alert alert-danger mt-3 mb-0" role="alert">
+      {{ error }} Adjust the filters or <a href="/">reset to the latest week</a>.
+    </p>
+    {% endif %}
+
+    {% if report %}
+      {% set summary = report.summary %}
+      {% set quality = report.quality %}
+      {% set scope = {'start': report.filters.start, 'end': report.filters.end} %}
+      {% if report.rows %}
+      <dl class="row g-0 metrics" aria-label="Usage totals">
+        <div class="col-12 col-md-4 metric">
+          <dt>Failed requests</dt>
+          <dd>{{ summary.errors | integer }}</dd>
+        </div>
+        <div class="col-12 col-md-4 metric">
+          <dt>Error rate</dt>
+          <dd>{{ summary.error_rate | percent }}</dd>
+        </div>
+        <div class="col-12 col-md-4 metric">
+          <dt>Recorded spend{% if quality.excluded_cost_rows or quality.missing_service_days %} (partial){% endif %}</dt>
+          <dd>{{ summary.cost_cents | usd }}</dd>
+        </div>
+      </dl>
+      {% if quality.missing_service_days %}
+      <p class="coverage-note">Coverage is incomplete. These totals use only the available observations.</p>
+      {% endif %}
+      {% else %}
+      <section class="empty-state">
+        <h2>No observations for this selection</h2>
+        <p>Check Data quality below for gaps, or choose a different date range.</p>
+      </section>
+      {% endif %}
+
+      {% if report.attention %}
+      {% set attention = report.attention %}
+      <aside class="alert review" aria-labelledby="review-heading">
+        <div>
+          <h2 id="review-heading">Review first</h2>
+          <p><strong>{{ attention.service }} error rate rose from {{ attention.previous_rate | percent }} to {{ attention.recent_rate | percent }}</strong></p>
+          <p>{{ attention.recent_errors | integer }} failures in the 7 days through {{ report.filters.end | short_date }}. Compared with the preceding 7 days.</p>
+        </div>
+        {% if not selection.service %}
+        <a href="/?{{ dict(scope, service=attention.service) | urlencode }}">View {{ attention.service }}</a>
+        {% endif %}
+      </aside>
+      {% endif %}
+
+      {% if report.rows %}
+      <section class="work-table" aria-labelledby="work-heading">
+        <header class="table-heading">
+          {% if selection.service %}
+          <h2 id="work-heading">Daily observations</h2>
+          <a href="/?{{ scope | urlencode }}">All services in this range</a>
+          {% else %}
+          <h2 id="work-heading">Service breakdown</h2>
+          <span>Most failed requests first</span>
+          {% endif %}
+        </header>
+        <div class="table-responsive" tabindex="0" role="region" aria-labelledby="work-heading">
+          {% if selection.service %}
+          <table class="table usage-table align-middle mb-0">
+            <caption class="visually-hidden">Daily observations for {{ selection.service }}, newest first</caption>
+            <thead>
+              <tr><th scope="col">Date</th><th scope="col">Region</th><th scope="col">Requests</th><th scope="col">Failed requests</th><th scope="col">Error rate</th><th scope="col">p95 latency</th><th scope="col">Recorded spend</th></tr>
+            </thead>
+            <tbody>
+              {% for row in report.rows %}
+              <tr>
+                <th scope="row"><time datetime="{{ row.date }}">{{ row.date | short_date }}</time></th>
+                <td>{{ row.region }}</td>
+                <td>{{ row.requests | integer }}</td>
+                <td>{{ row.errors | integer }}</td>
+                <td>{{ row.error_rate | percent }}</td>
+                <td>{{ (row.p95_ms | integer ~ ' ms') if row.p95_ms is not none else '—' }}</td>
+                <td>{{ row.cost_cents | usd }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+          {% else %}
+          <table class="table usage-table align-middle mb-0">
+            <caption class="visually-hidden">Recorded totals for each service, ranked by failed requests</caption>
+            <thead>
+              <tr><th scope="col">Service</th><th scope="col">Requests</th><th scope="col">Failed requests</th><th scope="col">Error rate</th><th scope="col">Recorded spend</th></tr>
+            </thead>
+            <tbody>
+              {% for row in report.services %}
+              <tr>
+                <th scope="row"><a href="/?{{ dict(scope, service=row.service) | urlencode }}">{{ row.service }}</a></th>
+                <td>{{ row.requests | integer }}</td>
+                <td>{{ row.errors | integer }}</td>
+                <td>{{ row.error_rate | percent }}</td>
+                <td>{{ row.cost_cents | usd }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+          {% endif %}
+        </div>
+        <p class="table-note">— Not recorded or excluded</p>
+      </section>
+      {% endif %}
+
+      <details class="quality"{% if quality.missing_service_days %} open{% endif %}>
+        <summary>Data quality</summary>
+        <div class="quality-body">
+          <p>In this selection: {{ quality.missing_service_days | length }} missing service-days, {{ quality.missing_p95_rows }} rows without p95, and {{ quality.excluded_cost_rows }} rows with spend excluded.</p>
+          {% if quality.missing_service_days %}
+          <ul>
+            {% for gap in quality.missing_service_days %}
+            <li>{{ gap.service }} · <time datetime="{{ gap.date }}">{{ gap.date | short_date }}</time></li>
+            {% endfor %}
+          </ul>
+          {% endif %}
+          <p>Across the file: {{ metadata.duplicates_removed }} duplicate copies removed; {{ metadata.conflicting_keys }} conflicting keys excluded.</p>
+        </div>
+      </details>
+    {% endif %}
+    <footer>Source: service-usage.json · {{ metadata.start | short_date }}–{{ metadata.end | short_date }}, {{ metadata.end.year }} <a href="/docs">API docs</a></footer>
+  </main>
+</body>
+</html>
